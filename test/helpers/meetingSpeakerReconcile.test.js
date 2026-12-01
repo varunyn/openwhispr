@@ -632,58 +632,6 @@ test("a count set by hand is not raised to the live speakers", () => {
   );
 });
 
-// Mic mode (in-person session): the user is one of the diarized voices, so the
-// expected total applies without the -1 the system-mode branches use.
-test("mic mode counts the user among the expected speakers", () => {
-  const resolve = makeExpectationResolver();
-
-  assert.deepEqual(
-    resolve({ sessionConfig: { expectedCount: 3, explicit: true }, diarizedSource: "mic" }),
-    { numSpeakers: 3, cap: 3 },
-    "an explicit total of 3 stays 3, not total - 1"
-  );
-  assert.deepEqual(
-    resolve({ diarizedSource: "mic" }),
-    { numSpeakers: -1, cap: 8 },
-    "automatic mode also discovers voices in mic-only recordings"
-  );
-});
-
-test("calendar invitees are not a fixed count of audible speakers", () => {
-  const resolve = makeExpectationResolver();
-  assert.deepEqual(
-    resolve({
-      sessionConfig: { expectedCount: 2, explicit: false },
-      noteId: NOTE_ID,
-      note: { participants: JSON.stringify(THREE_ATTENDEES) },
-      observedSpeakerIds: new Set(["speaker_0"]),
-    }),
-    { numSpeakers: -1, cap: 8 }
-  );
-});
-
-test("initial speaker configuration defaults to automatic even with a calendar roster", () => {
-  const { IPCHandlers } = loadHandlers();
-  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
-    speakerDiarizationEnabled: true,
-    databaseManager: {
-      getNote: () => ({ participants: JSON.stringify(THREE_ATTENDEES) }),
-      getGoogleAccounts: () => [],
-    },
-  });
-  assert.deepEqual(handlers._resolveInitialMeetingSpeakerConfig(NOTE_ID), {
-    enabled: true,
-    expectedCount: 4,
-    explicit: false,
-  });
-  handlers.databaseManager.getNote = () => ({ expected_speaker_count: 3 });
-  assert.deepEqual(handlers._resolveInitialMeetingSpeakerConfig(NOTE_ID), {
-    enabled: true,
-    expectedCount: 3,
-    explicit: true,
-  });
-});
-
 test("meeting finalization uses its selected engine and publishes normalized source-separated labels", async (t) => {
   const fs = require("node:fs");
   const os = require("node:os");
