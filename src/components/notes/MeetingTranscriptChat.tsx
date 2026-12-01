@@ -853,6 +853,7 @@ interface MeetingTranscriptChatProps {
   sessionDiarizationEnabled?: boolean;
   sessionExpectedCount?: number;
   userTouchedStepper?: boolean;
+  liveSpeakerDetectionActive?: boolean;
   onSetSessionDiarizationEnabled?: (enabled: boolean) => void;
   onSetSessionExpectedCount?: (count: number) => void;
   onMapSpeaker?: (
@@ -893,6 +894,7 @@ export function MeetingTranscriptChat({
   sessionDiarizationEnabled = true,
   sessionExpectedCount = 2,
   userTouchedStepper = false,
+  liveSpeakerDetectionActive = false,
   onSetSessionDiarizationEnabled,
   onSetSessionExpectedCount,
   onMapSpeaker,
@@ -1008,6 +1010,13 @@ export function MeetingTranscriptChat({
     );
   }
 
+  const showAssumedHint =
+    !isDiarizing &&
+    sessionDiarizationEnabled &&
+    sessionExpectedCount === 2 &&
+    !(participants && participants.length > 0) &&
+    !userTouchedStepper;
+
   return (
     <div className="h-full flex flex-col">
       {(isRecording || isDiarizing) && (
@@ -1032,6 +1041,17 @@ export function MeetingTranscriptChat({
                     ? t("notes.speaker.pill.identifying")
                     : t("notes.speaker.pill.notLabeled")}
               </span>
+              {showAssumedHint && (
+                <span className="text-muted-foreground truncate">
+                  {/* The capture device can be active while the room is silent or
+                      the identification model is unavailable. */}
+                  {t(
+                    liveSpeakerDetectionActive
+                      ? "notes.speaker.pill.assumedHintAuto"
+                      : "notes.speaker.pill.assumedHint"
+                  )}
+                </span>
+              )}
             </div>
             {micMutedStatus}
             <div className="flex-1" />
