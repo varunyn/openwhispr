@@ -545,7 +545,7 @@ test("continuous local transcription preserves recovery silence to align the spe
   run.at(10000);
   await run.restart();
   run.chunk();
-  assert.equal(bytes(run.context.meetingLocalBuffers.system), bytes(run.pcm));
+  assert.equal(bytes(run.context.meetingLocalBuffers.system.map(({ buffer }) => buffer)), bytes(run.pcm));
   assert.equal(bytes(run.pcm), 484800);
 });
 

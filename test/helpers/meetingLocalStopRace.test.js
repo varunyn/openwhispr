@@ -629,6 +629,7 @@ test("speaker evidence follows the oldest decoding or queued system audio", asyn
   const system = holdChunk("first", "system");
   const mic = holdChunk("mic", "mic");
   const decoding = api.timerTick();
+  await new Promise((resolve) => setImmediate(resolve));
   api.queueSystemAudio(T + 5000);
   assert.equal(api.oldestPendingLocalSystemAudio(), T);
   system.resolve();

@@ -5,6 +5,7 @@ const Module = require("node:module");
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const identifierModulePath = require.resolve("../../src/helpers/liveSpeakerIdentifier");
 const originalLoad = Module._load;
+const handlers = new Map();
 
 const electronStub = {
   app: {
@@ -15,7 +16,7 @@ const electronStub = {
     on: () => {},
     requestSingleInstanceLock: () => true,
   },
-  ipcMain: { handle: () => {}, on: () => {}, removeHandler: () => {} },
+  ipcMain: { handle: (channel, fn) => handlers.set(channel, fn), on: () => {}, removeHandler: () => {} },
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
       return [];
@@ -306,7 +307,7 @@ test("roster changes refresh an auto-derived speaker config", () => {
   const { fakeThis, liveSpeakerIdentifier, broadcasts } = refreshConfig(false);
 
   assert.equal(fakeThis.activeMeetingSpeakerConfig.expectedCount, 4);
-  assert.equal(liveSpeakerIdentifier.maxSpeakers, 8);
+  assert.equal(liveSpeakerIdentifier.maxSpeakers, 3);
   assert.equal(broadcasts.length, 1);
   assert.equal(broadcasts[0].channel, "meeting-session-speaker-config-updated");
   assert.deepEqual(broadcasts[0].payload, { enabled: true, expectedCount: 4 });

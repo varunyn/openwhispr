@@ -52,7 +52,6 @@ import {
   type TranscriptSpeakerLockSource,
   type TranscriptSpeakerStatus,
 } from "../utils/transcriptSpeakerState";
-import { applyLiveSpeakerIdentification as applySpeakerIdentification } from "../utils/liveSpeakerIdentification";
 import { parseSeedSegments } from "../utils/parseTranscriptSegments";
 import {
   mergeSessionDiarization,

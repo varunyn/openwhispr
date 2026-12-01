@@ -10462,7 +10462,6 @@ class IPCHandlers {
       micSuppression = null,
       send = null,
       includeInLocalTranscript = false,
-      endTimestamp = null,
     }) => {
       if (includeInLocalTranscript) {
         appendMeetingLocalTranscript(text);
