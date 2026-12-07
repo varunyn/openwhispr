@@ -34,10 +34,9 @@ function harness() {
     meetingConnectionOptions: null,
     Buffer,
     meetingAudioStorage: { append() {} },
-    debugLogger: { error() {} },
     Date,
     path,
-    debugLogger: { warn() {} },
+    debugLogger: { warn() {}, error() {} },
     getUserTempDir: () => privateTemp,
     fs: {
       createWriteStream: (spoolPath, options) => {

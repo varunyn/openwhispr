@@ -114,7 +114,7 @@ function harness({
     let meetingLocalLanguage = null;
     let meetingUnifiedAsrActive = false;
     let meetingLocalAudioStartedAt = { mic: null, system: null };
-    const unifiedMeetingAsr = { stop: async () => {} };
+    const unifiedMeetingAsr = { isAvailable: () => false, stop: async () => {} };
     this.meetingAudioStorage = { abort() {}, finalize: async () => {} };
     this._mayStartAnalyticsHistoryReconstruction = () => false;
     let decodingSystemAudioStart = null;
