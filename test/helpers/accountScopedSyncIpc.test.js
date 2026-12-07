@@ -95,6 +95,7 @@ function anything() {
 }
 
 const deletedAudio = [];
+const deletedMeetingAudio = [];
 const readAudio = [];
 const revealedAudio = [];
 const audioStorageStub = {
@@ -116,7 +117,13 @@ const target = {
   // Signed out until a test's database replaces it; setup reads the account scope.
   databaseManager: { activeAccountId: null },
   audioStorageManager: audioStorageStub,
-  meetingAudioStorage: { getStorageUsage: () => ({ fileCount: 0, totalBytes: 0 }), deleteAll() {} },
+  meetingAudioStorage: {
+    getStorageUsage: () => ({ fileCount: 0, totalBytes: 0 }),
+    deleteAll() {},
+    deleteForNote(id) {
+      deletedMeetingAudio.push(id);
+    },
+  },
 };
 let handleAuthTokenChange;
 let backgroundProductRequest;
@@ -151,6 +158,7 @@ function setup(t) {
   tokenState = { token: "token-a", generation: 3 };
   broadcasts.length = 0;
   deletedAudio.length = 0;
+  deletedMeetingAudio.length = 0;
   readAudio.length = 0;
   revealedAudio.length = 0;
   return db;
@@ -433,6 +441,7 @@ test("a pulled delete leaves a note saved since the pull read it, and announces 
   await new Promise(setImmediate);
   assert.deepEqual(refused, { success: false, id: note.id, code: "note_changed" });
   assert.equal(db.getNote(note.id).content, "typed since");
+  assert.deepEqual(deletedMeetingAudio, []);
   assert.deepEqual(
     broadcasts.filter(([channel]) => channel.startsWith("note-")),
     []
@@ -443,6 +452,7 @@ test("a pulled delete leaves a note saved since the pull read it, and announces 
   await new Promise(setImmediate);
   assert.equal(deleted.success, true);
   assert.equal(db.getNote(note.id), null);
+  assert.deepEqual(deletedMeetingAudio, [note.id]);
   assert.deepEqual(
     broadcasts.filter(([channel]) => channel === "note-deleted"),
     [["note-deleted", { id: note.id }]]
