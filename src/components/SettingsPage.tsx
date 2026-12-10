@@ -993,6 +993,8 @@ export default function SettingsPage({
       telemetryEnabled: settings.telemetryEnabled,
       setTelemetryEnabled: settings.setTelemetryEnabled,
       audioRetentionDays: settings.audioRetentionDays,
+      meetingAudioRetentionEnabled: settings.meetingAudioRetentionEnabled,
+      setMeetingAudioRetentionEnabled: settings.setMeetingAudioRetentionEnabled,
       setAudioRetentionDays: settings.setAudioRetentionDays,
       transcriptRetentionDays: settings.transcriptRetentionDays,
       setTranscriptRetentionDays: settings.setTranscriptRetentionDays,

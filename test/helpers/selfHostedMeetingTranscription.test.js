@@ -544,6 +544,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
     localBufferEntry,
     describeLocalChunk,
+    createMeetingLocalDecodeQueue: require("../../src/helpers/meetingLocalDecodeQueue").createMeetingLocalDecodeQueue,
     pcm16ToWav,
     computeChunkStats,
     resolveMicChunkAction,
@@ -578,7 +579,10 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     let meetingLocalModel = null;
     let meetingLocalLanguage = null;
     let meetingSelfHostedConfig = null;
-    let meetingLocalTranscribePromise = null;
+    let meetingUnifiedAsrActive = false;
+    let meetingLocalAudioStartedAt = { mic: null, system: null };
+    const unifiedMeetingAsr = { stop: async () => {} };
+    this.meetingAudioStorage = { append() {}, abort() {}, finalize: async () => {} };
     let decodingSystemAudioStart = null;
     let meetingDiarizationSegments = [];
     let meetingLiveIdentifications = [];
