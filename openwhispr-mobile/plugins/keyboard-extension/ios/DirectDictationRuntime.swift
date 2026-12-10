@@ -1,4 +1,6 @@
 import AVFoundation
+import CallKit
+import os
 import UIKit
 
 /// What the keyboard's view controller asks of the direct path. The runtime in the keyboard;
@@ -7,6 +9,7 @@ import UIKit
 protocol DirectDictationControlling: AnyObject {
   var canRecordHere: Bool { get }
   var state: DirectDictationState { get }
+  var isStartingOverBluetooth: Bool { get }
   var readDocumentID: (() -> UUID?)? { get set }
   /// The text before the cursor: what tells a field iOS has renamed is still the same place.
   var readContextBefore: (() -> String?)? { get set }
@@ -22,6 +25,8 @@ protocol DirectDictationControlling: AnyObject {
   /// One line per on-device model load or transcription (timings and MB, never text). The runtime
   /// also keeps them in `direct-dictations/local-model.log` in the App Group.
   var onLocalModelLog: ((String) -> Void)? { get set }
+  /// One line per unexpected capture end or start timeout, for keyboard diagnostics.
+  var onCaptureLog: ((String) -> Void)? { get set }
   /// The on-device model became ready or stopped being ready (loaded, released, swapped), so
   /// whether the keyboard can dictate this way may have changed. Called on the main thread,
   /// never from inside an eligibility read.
@@ -29,6 +34,10 @@ protocol DirectDictationControlling: AnyObject {
   func attach(to view: UIView)
   /// Starts loading the on-device model a Local snapshot names, so the next tap can use it.
   func warmUp()
+  /// Starts warming the microphone on touch-down so hardware spin-up overlaps the tap.
+  func prepareCapture()
+  /// Cancels an unclaimed touch-down microphone prewarm.
+  func cancelPreparedCapture()
   /// A memory warning: lets go of the on-device model once no transcription needs it.
   func releaseLocalModelWhenIdle()
   func start()
@@ -64,6 +73,8 @@ final class DirectDictationRuntime {
 
   let dictation: DirectDictation
   private let capture = WebAudioCapture()
+  private let callObserver: CXCallObserver
+  private let audioResumer: AudioSessionResumer
   private let hasContainer: Bool
   #if canImport(FluidAudio)
   private let parakeet: KeyboardParakeetTranscriber
@@ -90,6 +101,12 @@ final class DirectDictationRuntime {
     let localTranscriber: DirectLocalTranscriber? = nil
     #endif
 
+    let callObserver = CXCallObserver()
+    let audioResumer = AudioSessionResumer()
+    self.callObserver = callObserver
+    self.audioResumer = audioResumer
+
+    capture.isBluetoothRoute = { DirectAudioRoute.hasBluetoothPort(Self.routePortTypes()) }
     dictation = DirectDictation(DirectDependencies(
       capture: capture,
       transport: URLSessionTransport(),
@@ -99,10 +116,7 @@ final class DirectDictationRuntime {
       readCookie: { userId in KeyboardCredentialStore.readCookie(accessGroup: appGroupId, userId: userId) },
       readTone: { defaults?.string(forKey: "keyboard_dictation_tone") ?? "default" },
       readTranslation: { directDictationTranslation() },
-      readRoutePortTypes: {
-        let route = AVAudioSession.sharedInstance().currentRoute
-        return (route.inputs + route.outputs).map { $0.portType.rawValue }
-      },
+      readRoutePortTypes: { Self.routePortTypes() },
       encode: { pcm, m4a, gain in try DirectAudioEncoder.encodeAAC(pcmURL: pcm, m4aURL: m4a, gain: gain) },
       // The job id format the keyboard already uses: <ms>-<UUID>.
       makeJobId: { "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)" },
@@ -110,7 +124,17 @@ final class DirectDictationRuntime {
       localTranscriber: localTranscriber,
       isMeetingRecording: {
         MeetingCaptureLease.isMeetingRecording(defaults: defaults, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
-      }
+      },
+      isOtherAudioPlaying: { [capture] in
+        // Touch-down prewarm already verified no other audio was playing before starting WebKit's
+        // AudioContext in WebKit's GPU process; re-checking isOtherAudioPlaying while prewarming
+        // can see our own warming session, dropping touchUpInside or falsely marking audio paused.
+        MainActor.assumeIsolated { !capture.isPrewarming } && AVAudioSession.sharedInstance().isOtherAudioPlaying
+      },
+      isCallActive: { callObserver.calls.contains { !$0.hasEnded } },
+      holdOtherAudio: { audioResumer.hold() },
+      resumeOtherAudio: { audioResumer.resume() },
+      cancelAudioResume: { audioResumer.invalidate() }
     ))
     #if canImport(FluidAudio)
     parakeet.log = { [weak self] line in
@@ -121,21 +145,16 @@ final class DirectDictationRuntime {
   }
 
   /// The path is usable right now: the snapshot and the session allow it, OpenWhispr has the
-  /// microphone, and recording here wouldn't interrupt the user's audio. `isEligible` is false
-  /// while the app records a meeting (its capture-lease heartbeat), so the keyboard never takes
-  /// the microphone from one.
+  /// microphone, and `isEligible` allows direct capture (it returns false while the app records
+  /// a meeting, during an active call, or while other audio plays unless pausing other audio is
+  /// enabled).
   var canRecordHere: Bool { canCapture(dictation.isEligible) }
 
   /// As `canRecordHere`, for an instruction to the voice assistant.
   var canAssistHere: Bool { canCapture(dictation.canAssist) }
 
   private func canCapture(_ eligible: @autoclosure () -> Bool) -> Bool {
-    guard hasContainer, readDocumentID?() != nil, eligible(), AVAudioApplication.shared.recordPermission == .granted else {
-      return false
-    }
-    return !DirectAudioRoute.blocksDirectCapture(
-      otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying
-    )
+    hasContainer && readDocumentID?() != nil && eligible() && AVAudioApplication.shared.recordPermission == .granted
   }
 
   /// Moves the hidden web view into this controller's view. The web view is only made for a
@@ -143,6 +162,11 @@ final class DirectDictationRuntime {
   func attach(to view: UIView) {
     guard dictation.isEligibleIgnoringTranslation else { return }
     capture.attach(to: view)
+  }
+
+  private static func routePortTypes() -> [String] {
+    let route = AVAudioSession.sharedInstance().currentRoute
+    return (route.inputs + route.outputs).map { $0.portType.rawValue }
   }
 
   // As KeyboardViewController and KeyboardHandoffProvider resolve it.
@@ -161,6 +185,7 @@ final class DirectDictationRuntime {
 @available(iOS 26.0, *)
 extension DirectDictationRuntime: DirectDictationControlling {
   var state: DirectDictationState { dictation.state }
+  var isStartingOverBluetooth: Bool { dictation.isStartingOverBluetooth }
 
   var readDocumentID: (() -> UUID?)? {
     get { dictation.readDocumentID }
@@ -213,6 +238,11 @@ extension DirectDictationRuntime: DirectDictationControlling {
     }
   }
 
+  var onCaptureLog: ((String) -> Void)? {
+    get { dictation.onCaptureLog }
+    set { dictation.onCaptureLog = newValue }
+  }
+
   var onLocalModelReadyChange: (() -> Void)? {
     get {
       #if canImport(FluidAudio)
@@ -230,6 +260,8 @@ extension DirectDictationRuntime: DirectDictationControlling {
 
   // Reading eligibility asks the transcriber to prepare a Local snapshot's model.
   func warmUp() { _ = dictation.isEligible }
+  func prepareCapture() { dictation.prepareCapture() }
+  func cancelPreparedCapture() { dictation.cancelPreparedCapture() }
 
   func releaseLocalModelWhenIdle() {
     #if canImport(FluidAudio)
@@ -341,4 +373,116 @@ private struct MainQueueScheduler: DirectScheduler {
 private struct WorkItemCancellable: DirectCancellable {
   let item: DispatchWorkItem
   func cancel() { item.cancel() }
+}
+
+/// Gets the user's audio playing again after a take paused it. WebKit's capture pauses other audio
+/// and ends its session without `.notifyOthersOnDeactivation`, and iOS tells a paused app it may
+/// play again only when the session that interrupted it ends with that option. So a take that
+/// starts while other audio plays first activates a non-mixable session of the keyboard's own
+/// (`hold`), which pauses the audio. WebKit's capture then interrupts that session; once capture
+/// has let go, `resume` takes it back and ends it with the notice. A session ended while
+/// interrupted sends nothing, which is why it is taken back first.
+///
+/// Checked on an iPhone 16 Pro (iOS 27.2) with Spotify: the song resumed within 1.5 s. Holding
+/// added about 0.75 s before capture started, only for takes that start while audio plays.
+/// A generation token drops queued work if a new take starts first.
+private final class AudioSessionResumer: @unchecked Sendable {
+  private static let logger = Logger(subsystem: "com.gizmolabs.openwhispr.keyboard", category: "Audio")
+
+  private let lock = NSLock()
+  private var generation = 0
+  /// The keyboard's session paused other audio and hasn't been ended yet.
+  private var holding = false
+  /// Something (WebKit's capture) interrupted the keyboard's session while it was held.
+  private var interruptedWhileHolding = false
+  private let queue = DispatchQueue(label: "com.gizmolabs.openwhispr.keyboard.audioResume", qos: .userInitiated)
+  private var interruptionObserver: NSObjectProtocol?
+
+  init() {
+    interruptionObserver = NotificationCenter.default.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: nil
+    ) { [weak self] note in
+      guard let self,
+        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        AVAudioSession.InterruptionType(rawValue: raw) == .began
+      else { return }
+      self.lock.lock()
+      if self.holding { self.interruptedWhileHolding = true }
+      self.lock.unlock()
+    }
+  }
+
+  deinit {
+    if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+  }
+
+  func invalidate() {
+    lock.lock()
+    generation += 1
+    lock.unlock()
+  }
+
+  /// Called on the main thread just before capture starts, so it completes first.
+  func hold() {
+    let session = AVAudioSession.sharedInstance()
+    do {
+      // Not mixable: it has to interrupt the other audio for iOS to notify it when it ends.
+      try session.setCategory(.playback)
+      try session.setActive(true)
+      lock.lock()
+      holding = true
+      interruptedWhileHolding = false
+      lock.unlock()
+    } catch {
+      logError("Failed to activate audio session before capture: \(error.localizedDescription)")
+    }
+  }
+
+  func resume() {
+    let token = currentGeneration()
+    queue.async { [weak self] in
+      guard let self, self.currentGeneration() == token else { return }
+      self.lock.lock()
+      let wasHolding = self.holding
+      let wasInterrupted = self.interruptedWhileHolding
+      self.holding = false
+      self.interruptedWhileHolding = false
+      self.lock.unlock()
+      // Without a held session there is nothing iOS would pass on as a notice.
+      guard wasHolding else { return }
+      let session = AVAudioSession.sharedInstance()
+      if wasInterrupted {
+        // The user (or iOS) already restarted the audio: taking the session back would pause it
+        // again, and an interrupted session ends with nothing to undo.
+        if session.isOtherAudioPlaying {
+          try? session.setActive(false)
+          return
+        }
+        do {
+          try session.setActive(true)
+        } catch {
+          self.logError("Failed to take the audio session back after capture: \(error.localizedDescription)")
+        }
+      }
+      do {
+        try session.setActive(false, options: .notifyOthersOnDeactivation)
+      } catch {
+        self.logError("Failed to deactivate audio session with notifyOthersOnDeactivation: \(error.localizedDescription)")
+        try? session.setActive(false)
+      }
+    }
+  }
+
+  private func currentGeneration() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    return generation
+  }
+
+  private func logError(_ message: String) {
+    Self.logger.error("\(message, privacy: .public)")
+    #if DEBUG
+    NSLog("[OpenWhisprKeyboard] %@", message)
+    #endif
+  }
 }

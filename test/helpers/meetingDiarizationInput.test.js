@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const {
   resolveDiarizationInput,
   normalizeMeetingDiarizationTimestamps,
+  createSustainedSystemAudioDetector,
 } = require("../../src/helpers/meetingDiarizationInput");
 
 test("audible system audio diarizes the system capture", () => {
@@ -114,4 +115,34 @@ test("speech end times share the same absolute-to-relative conversion as starts"
     ),
     [{ timestamp: 1, endTimestamp: 1.4 }]
   );
+});
+
+test("isolated notification chimes never trip sustained system-audio detection, while real remote speech does", () => {
+  const detector = createSustainedSystemAudioDetector();
+
+  // Three isolated 300 ms Slack/macOS chimes spaced 10 s apart during an in-person meeting.
+  for (const chimeAt of [5000, 15000, 25000]) {
+    assert.equal(
+      detector.recordChunk({ audible: true, durationMs: 300, timestampMs: chimeAt }),
+      false
+    );
+    assert.equal(
+      detector.recordChunk({ audible: false, durationMs: 100, timestampMs: chimeAt + 4000 }),
+      false
+    );
+  }
+
+  // Real remote call speech: twenty-two 100 ms audible chunks (2.2 s >= 2.0 s) across brief pauses.
+  let confirmed = false;
+  for (let i = 0; i < 22; i++) {
+    confirmed = detector.recordChunk({
+      audible: true,
+      durationMs: 100,
+      timestampMs: 40000 + i * 120,
+    });
+  }
+  assert.equal(confirmed, true);
+
+  detector.reset();
+  assert.equal(detector.recordChunk({ audible: true, durationMs: 100, timestampMs: 50000 }), false);
 });
