@@ -14060,7 +14060,8 @@ class IPCHandlers {
         this._audioFeaturePolicy.activeFailure("meeting") ||
         this._meetingAdmission?.activeRefusal()
       ) return;
-      const chunk = flushedResult ? null : describeLocalChunk(meetingLocalBuffers[source]);
+      const entries = flushedResult ? [] : meetingLocalBuffers[source];
+      const chunk = describeLocalChunk(entries);
       if (!chunk && !flushedResult) return;
       const lease = this._activeLocalMeetingLease;
       const selfHosted = meetingLocalProvider === "self-hosted" ? meetingSelfHostedConfig : null;
