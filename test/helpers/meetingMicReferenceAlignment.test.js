@@ -32,7 +32,6 @@ function harness({ aec, options = null, detector = null, realDispatch = false } 
     ...require("../../src/helpers/meetingCaptureClock"),
     Buffer,
     meetingAudioStorage: { append() {} },
-    debugLogger: { error() {} },
     _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },
     ...micGate,
