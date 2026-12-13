@@ -3,7 +3,10 @@ const debugLogger = require("./debugLogger");
 const { computePcm16Rms } = require("../utils/audioUtils");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
 const { PcmResampler } = require("./pcmResampler.js");
+const { findSentenceBoundaries, endsWithSentence } = require("./sentenceBoundaries.js");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner.js");
 const { getRegistryData } = require("../models/registryData.js");
+const { EMBEDDING_DIM } = require("../constants/speakerDetection.json");
 const {
   closedBeforeReady,
   connectTimeoutError,
@@ -42,6 +45,7 @@ const GATEWAY_MEETING_PREEMPT_MS = 55 * 60 * 1000;
 // Desktop orders keyterms oldest-first with newest entries and snippet triggers
 // last, so slicing from the tail preserves recent additions and triggers.
 const MAX_CUSTOM_VOCABULARY = 100;
+const MAX_SENTENCE_ANCHOR_TRAILING_CHARS = 32;
 // Trailing room noise in dictation recordings measures 0.003-0.010 RMS while
 // speech frames sit above ~0.0105, so only a frame at this level is a new
 // utterance rather than the tail of a turn the server already closed.
@@ -52,6 +56,32 @@ const SYSTEM_TURN_REOPEN_RMS = 0.002;
 const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
 const GEMINI_GATEWAY_PROTOCOL = "openwhispr.gemini.v1";
 const GATEWAY_TOKEN_PATTERN = /^[A-Za-z0-9._-]{16,4096}$/;
+const DEFAULT_GATEWAY_MAX_SPEAKERS = 7;
+
+function decodeGatewaySpeakerEmbedding(raw) {
+  if (raw instanceof Float32Array) {
+    if (raw.length !== EMBEDDING_DIM) return null;
+    for (let i = 0; i < raw.length; i += 1) {
+      if (!Number.isFinite(raw[i])) return null;
+    }
+    return new Float32Array(raw);
+  }
+  if (typeof raw !== "string" || !raw) return null;
+  const buf = Buffer.from(raw, "base64");
+  if (buf.byteLength !== EMBEDDING_DIM * 4) return null;
+  const copy = new Uint8Array(buf.byteLength);
+  copy.set(buf);
+  const vec = new Float32Array(copy.buffer);
+  for (let i = 0; i < vec.length; i += 1) {
+    if (!Number.isFinite(vec[i])) return null;
+  }
+  return vec;
+}
+
+function encodeGatewaySpeakerEmbedding(vec) {
+  if (!(vec instanceof Float32Array) || vec.length !== EMBEDDING_DIM) return null;
+  return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength).toString("base64");
+}
 
 function isAllowedGeminiGatewayUrl(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl) return false;
@@ -69,21 +99,32 @@ function isAllowedGeminiGatewayUrl(rawUrl) {
   }
   if (parsed.protocol !== "wss:") return false;
   return (
-    host === "orukeet.gizmovoice.ai" ||
     host.endsWith(".gizmovoice.ai") ||
     host.endsWith(".openwhispr.com") ||
     (host.startsWith("openwhispr-gemini-stt-") && host.endsWith(".run.app"))
   );
 }
 
-function resolveGeminiLiveModel({ model, mode } = {}) {
-  if (mode !== "byok" || typeof model !== "string") return GEMINI_LIVE_MODEL;
-  const selected = model.trim();
-  const registered = getRegistryData()
-    .transcriptionProviders.find((provider) => provider.id === "gemini")
-    ?.models.some((entry) => entry.id === selected && entry.streaming);
-  // Keep legacy Gemini IDs usable; new IDs are scoped to the verified catalog.
-  return registered || selected.startsWith("gemini-") ? selected : GEMINI_LIVE_MODEL;
+function isGeminiLiveModelId(candidate) {
+  if (typeof candidate !== "string") return false;
+  const trimmed = candidate.trim();
+  return trimmed.startsWith("gemini-") && /-live(?:-\d+)?$/i.test(trimmed);
+}
+
+function resolveGeminiLiveModel({ model, resolvedModel, mode } = {}) {
+  if (mode === "byok") {
+    if (typeof model !== "string") return GEMINI_LIVE_MODEL;
+    const selected = model.trim();
+    const registered = getRegistryData()
+      .transcriptionProviders.find((provider) => provider.id === "gemini")
+      ?.models.some((entry) => entry.id === selected && entry.streaming);
+    // Keep legacy Gemini IDs usable; new IDs are scoped to the verified catalog.
+    return registered || selected.startsWith("gemini-") ? selected : GEMINI_LIVE_MODEL;
+  }
+  for (const candidate of [resolvedModel, model]) {
+    if (isGeminiLiveModelId(candidate)) return candidate.trim();
+  }
+  return GEMINI_LIVE_MODEL;
 }
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage";
@@ -169,6 +210,14 @@ class GeminiLiveStreaming {
     this.onSessionEnd = null;
     this.onSessionExpired = null;
     this.onConnectionLost = null;
+    this.onGatewaySpeakerDiarizationReady = null;
+    this.onSpeakerIdentification = null;
+    this.onSpeakerSummary = null;
+    this._isGatewaySession = false;
+    this.speakerDiarizationOptions = null;
+    this.gatewaySpeakerDiarizationActive = false;
+    this._gatewaySpeakerDiarizationSetupInfo = null;
+    this._gatewaySpeakerEmbeddings = new Map();
     this.pendingResolve = null;
     this.pendingReject = null;
     this.connectionTimeout = null;
@@ -188,6 +237,8 @@ class GeminiLiveStreaming {
     this._sessionMaxMs = SESSION_ROTATE_AGE_MS;
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
+    this._turnSentenceAnchors = [];
+    this._turnAnchoredText = "";
     this.captureClock = null;
     this._resampler = null;
     this._audioStreamEndSentAt = null;
@@ -244,7 +295,9 @@ class GeminiLiveStreaming {
   // exists only as its partial, so the transcript keeps it rather than losing
   // everything since the last pause.
   getFullTranscript() {
-    return [...this.completedSegments, this._openTurnText()].filter(Boolean).join(" ");
+    // Chinese turns arrive as short runs, sometimes one character each, so a
+    // plain space join would space out every character (#3196).
+    return joinTranscriptSegments([...this.completedSegments, this._openTurnText()]);
   }
 
   // The partial sometimes restates the finalized turns first, run together
@@ -291,7 +344,28 @@ class GeminiLiveStreaming {
     return buildGeminiLiveUrl(options);
   }
 
-  buildSetupMessage({ model, mode, language, targetLanguage, omitLanguage, keyterms } = {}) {
+  get isGateway() {
+    return Boolean(this._isGatewaySession);
+  }
+
+  set isGateway(value) {
+    this._isGatewaySession = Boolean(value);
+  }
+
+  getSeedSpeakers() {
+    const seeds = [];
+    for (const [speakerId, vec] of this._gatewaySpeakerEmbeddings.entries()) {
+      const encoded = encodeGatewaySpeakerEmbedding(vec);
+      if (speakerId && encoded) {
+        seeds.push({ speakerId, embedding: encoded });
+      }
+    }
+    return seeds;
+  }
+
+  _buildSetupMessage(options = {}) {
+    const { model, resolvedModel, mode, language, targetLanguage, omitLanguage, keyterms } =
+      options;
     const customVocabulary = (keyterms || [])
       .map((term) => String(term).trim())
       .filter(Boolean)
@@ -306,13 +380,43 @@ class GeminiLiveStreaming {
     if (effectiveLanguage) inputAudioTranscription.languageCodes = [effectiveLanguage];
     if (customVocabulary.length) inputAudioTranscription.customVocabulary = customVocabulary;
 
+    const explicitOptionsProvided =
+      options &&
+      ("mode" in options ||
+        "gatewayUrl" in options ||
+        "websocketUrl" in options ||
+        "token" in options);
+    const isGatewaySession = explicitOptionsProvided
+      ? mode !== "byok" && Boolean(resolveGatewayEndpoint(options))
+      : this.isGateway;
+    const diarOpts = options?.speakerDiarizationOptions ?? this.speakerDiarizationOptions;
+    const includeSpeakerDiarization = Boolean(isGatewaySession && diarOpts?.enabled === true);
+    const seedSpeakers = includeSpeakerDiarization
+      ? diarOpts.seedSpeakers?.length
+        ? diarOpts.seedSpeakers
+        : this.getSeedSpeakers()
+      : [];
+
     return {
       setup: {
-        model: `models/${resolveGeminiLiveModel({ model, mode })}`,
+        model: `models/${resolveGeminiLiveModel({ model, resolvedModel, mode })}`,
         generationConfig: { responseModalities: ["TEXT"] },
         inputAudioTranscription,
+        ...(includeSpeakerDiarization
+          ? {
+              speakerDiarization: {
+                enabled: true,
+                maxSpeakers: diarOpts.maxSpeakers ?? DEFAULT_GATEWAY_MAX_SPEAKERS,
+                ...(seedSpeakers.length ? { seedSpeakers } : {}),
+              },
+            }
+          : {}),
       },
     };
+  }
+
+  buildSetupMessage(options = {}) {
+    return this._buildSetupMessage(options);
   }
 
   async connect(options = {}) {
@@ -345,6 +449,7 @@ class GeminiLiveStreaming {
       this.audioBytesSent = 0;
       this._hasRotated = false;
       this.sessionStartedAt = null;
+      this._gatewaySpeakerEmbeddings.clear();
       this.captureClock = this.meetingMode
         ? createMeetingCaptureClock(() => (this.inputSampleRate * 2) / 1000)
         : null;
@@ -355,6 +460,21 @@ class GeminiLiveStreaming {
         ? options.resolvedModel.trim()
         : resolveGeminiLiveModel(options);
     this._isGatewaySession = Boolean(mode !== "byok" && gatewayEndpoint);
+    if (options.speakerDiarizationOptions !== undefined) {
+      this.speakerDiarizationOptions = options.speakerDiarizationOptions;
+    }
+    if (
+      options.preserveTranscript &&
+      this.speakerDiarizationOptions?.enabled === true &&
+      this._gatewaySpeakerEmbeddings.size > 0
+    ) {
+      this.speakerDiarizationOptions = {
+        ...this.speakerDiarizationOptions,
+        seedSpeakers: this.getSeedSpeakers(),
+      };
+    }
+    this.gatewaySpeakerDiarizationActive = false;
+    this._gatewaySpeakerDiarizationSetupInfo = null;
     this._sessionMaxMs =
       options.sessionMaxMs ??
       (this._isGatewaySession && this.meetingMode
@@ -364,6 +484,7 @@ class GeminiLiveStreaming {
     this._sessionExpired = false;
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
+    this._resetTurnSentenceAnchors();
     this._turnSpeechStartStale = false;
     this._consecutiveSilentAudioMs = 0;
     this._audioStreamEndSentAt = null;
@@ -446,6 +567,47 @@ class GeminiLiveStreaming {
     return this.streamLabel ? { stream: this.streamLabel, ...extra } : extra;
   }
 
+  // Drop anchors beyond the unchanged prefix when a partial is revised.
+  _keepSentenceAnchorsWithin(text) {
+    const anchored = this._turnAnchoredText;
+    let shared = 0;
+    while (shared < anchored.length && anchored[shared] === text[shared]) shared += 1;
+    if (shared === anchored.length) return;
+    this._turnSentenceAnchors = this._turnSentenceAnchors.filter(
+      (anchor) => anchor.charEnd <= shared
+    );
+    this._turnAnchoredText = anchored.slice(0, this._turnSentenceAnchors.at(-1)?.charEnd ?? 0);
+  }
+
+  _recordPartialSentenceAnchors(openText) {
+    this._keepSentenceAnchorsWithin(openText);
+    const stamped = this._turnAnchoredText.length;
+    const ends = findSentenceBoundaries(openText.slice(stamped)).map((end) => stamped + end);
+    if (openText.length > stamped && endsWithSentence(openText)) ends.push(openText.length);
+    if (ends.length === 0) return;
+    const lastEnd = ends.at(-1);
+    this._turnAnchoredText = openText.slice(0, lastEnd);
+    // Skip stamping when a delayed burst or prefix revision already ran far past the boundary.
+    if (openText.length - lastEnd > MAX_SENTENCE_ANCHOR_TRAILING_CHARS) return;
+    const atMs = this._turnSpeechEndAt ?? this._now();
+    this._turnSentenceAnchors.push({ charEnd: lastEnd, atMs });
+  }
+
+  _resetTurnSentenceAnchors() {
+    this._turnSentenceAnchors = [];
+    this._turnAnchoredText = "";
+  }
+
+  _consumeTurnSentenceTimings(finalText) {
+    this._keepSentenceAnchorsWithin(finalText);
+    const anchors = this._turnSentenceAnchors;
+    this._resetTurnSentenceAnchors();
+    if (anchors.length === 0) return null;
+    const sentenceEnds = new Set(findSentenceBoundaries(finalText));
+    const sentenceTimings = anchors.filter((anchor) => sentenceEnds.has(anchor.charEnd));
+    return sentenceTimings.length > 0 ? sentenceTimings : null;
+  }
+
   _emitOpenTurnTail() {
     if (!this.meetingMode) return;
     const openTail = this._openTurnText();
@@ -456,13 +618,19 @@ class GeminiLiveStreaming {
       this._turnSpeechEndAt !== null && this._turnSpeechEndAt > timestamp
         ? this._turnSpeechEndAt
         : null;
+    const sentenceTimings = this._consumeTurnSentenceTimings(openTail);
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
     this.completedSegments.push(openTail);
     if (this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
       this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
     }
-    this.onFinalTranscript?.(openTail, timestamp, endTimestamp);
+    this.onFinalTranscript?.(
+      openTail,
+      timestamp,
+      endTimestamp,
+      sentenceTimings ? { sentenceTimings } : null
+    );
   }
 
   _openSocket(options) {
@@ -496,7 +664,7 @@ class GeminiLiveStreaming {
         if (this.ws !== socket) return;
         // Audio sent before setupComplete is discarded by the server, so the
         // setup message is the only thing that goes out on open.
-        socket.send(JSON.stringify(this.buildSetupMessage(options)));
+        socket.send(JSON.stringify(this._buildSetupMessage(options)));
       });
 
       socket.on("message", (data) => {
@@ -548,14 +716,38 @@ class GeminiLiveStreaming {
     });
   }
 
+  _mapOffsetToEpochMs(offsetMs, endExclusive = false) {
+    if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
+      return null;
+    }
+    const totalSentAudioMs = (this.audioBytesSent / (this.inputSampleRate * 2)) * 1000;
+    const useClock = Boolean(
+      this.captureClock &&
+      this.captureClock.firstSampleAt !== null &&
+      offsetMs <= totalSentAudioMs + 250
+    );
+    const origin = useClock ? this.captureClock.firstSampleAt : this.sessionStartedAt;
+    if (origin === null) return null;
+    const elapsed = useClock ? this.captureClock.elapsedMs(offsetMs, endExclusive) : offsetMs;
+    return Math.round(origin + elapsed);
+  }
+
   // The complete server vocabulary is `setupComplete` plus
   // `serverContent.{speechState, interimInputTranscription, inputTranscription,
-  // generationComplete}` (plus `serverContent.cleanup` on our regional gateway).
+  // generationComplete}` (plus `serverContent.cleanup`, `speakerIdentification`,
+  // and `speakerSummary` on our regional gateway).
   handleMessage(data) {
     try {
       const message = JSON.parse(data.toString());
 
-      if (message.setupComplete) this._markConnected();
+      if (message.setupComplete) {
+        if (this.isGateway && message.setupComplete?.speakerDiarization?.enabled === true) {
+          this.gatewaySpeakerDiarizationActive = true;
+          this._gatewaySpeakerDiarizationSetupInfo = message.setupComplete.speakerDiarization;
+          this.onGatewaySpeakerDiarizationReady?.(message.setupComplete.speakerDiarization);
+        }
+        this._markConnected();
+      }
 
       const serverContent = message.serverContent;
       if (!serverContent) return;
@@ -575,7 +767,10 @@ class GeminiLiveStreaming {
         this._partialWaitResolve = null;
         if (this.meetingMode) {
           const openText = this._openTurnText();
-          if (openText) this.onPartialTranscript?.(openText);
+          if (openText) {
+            this._recordPartialSentenceAnchors(openText);
+            this.onPartialTranscript?.(openText);
+          }
         } else {
           this.onPartialTranscript?.(partial);
         }
@@ -587,23 +782,12 @@ class GeminiLiveStreaming {
         this._reopenedLoudFrames = 0;
         const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
         const speechEndOffsetMs = serverContent.inputTranscription?.speechEndOffsetMs;
-        const totalSentAudioMs = (this.audioBytesSent / (this.inputSampleRate * 2)) * 1000;
-        const mapOffsetToEpoch = (offsetMs, endExclusive = false) => {
-          if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
-            return null;
-          }
-          const useClock = Boolean(
-            this.captureClock &&
-            this.captureClock.firstSampleAt !== null &&
-            offsetMs <= totalSentAudioMs + 250
-          );
-          const origin = useClock ? this.captureClock.firstSampleAt : this.sessionStartedAt;
-          if (origin === null) return null;
-          const elapsed = useClock ? this.captureClock.elapsedMs(offsetMs, endExclusive) : offsetMs;
-          return Math.round(origin + elapsed);
-        };
-        const mappedStart = this.meetingMode ? mapOffsetToEpoch(speechStartOffsetMs, false) : null;
-        const mappedEnd = this.meetingMode ? mapOffsetToEpoch(speechEndOffsetMs, true) : null;
+        const mappedStart = this.meetingMode
+          ? this._mapOffsetToEpochMs(speechStartOffsetMs, false)
+          : null;
+        const mappedEnd = this.meetingMode
+          ? this._mapOffsetToEpochMs(speechEndOffsetMs, true)
+          : null;
         let finalTimestamp;
         if (mappedStart !== null) {
           finalTimestamp = mappedStart;
@@ -616,6 +800,7 @@ class GeminiLiveStreaming {
           mappedEnd !== null ? mappedEnd : this.meetingMode ? this._turnSpeechEndAt : null;
         const finalEndTimestamp =
           rawEndTimestamp !== null && rawEndTimestamp > finalTimestamp ? rawEndTimestamp : null;
+        const sentenceTimings = this.meetingMode ? this._consumeTurnSentenceTimings(final) : null;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
         this.completedSegments.push(final);
@@ -626,7 +811,12 @@ class GeminiLiveStreaming {
         this._partialWaitResolve?.(true);
         this._partialWaitResolve = null;
         if (this.meetingMode) {
-          this.onFinalTranscript?.(final, finalTimestamp, finalEndTimestamp);
+          this.onFinalTranscript?.(
+            final,
+            finalTimestamp,
+            finalEndTimestamp,
+            sentenceTimings ? { sentenceTimings } : null
+          );
           debugLogger.debug(
             "Gemini Live turn completed",
             this._logContext({
@@ -652,6 +842,63 @@ class GeminiLiveStreaming {
         serverContent.asrMetadata.model.trim()
       ) {
         this.currentModel = serverContent.asrMetadata.model.trim();
+      }
+
+      if (
+        this.isGateway &&
+        serverContent.speakerIdentification &&
+        typeof serverContent.speakerIdentification === "object"
+      ) {
+        const raw = serverContent.speakerIdentification;
+        const speakerId = typeof raw.speakerId === "string" ? raw.speakerId : null;
+        if (speakerId) {
+          const mapOffsetToSec = (offsetMs, endExclusive = false) => {
+            if (typeof offsetMs !== "number" || !Number.isFinite(offsetMs) || offsetMs < 0) {
+              return undefined;
+            }
+            const epochMs = this._mapOffsetToEpochMs(offsetMs, endExclusive);
+            return epochMs !== null ? epochMs / 1000 : offsetMs / 1000;
+          };
+          const startTimeSec = mapOffsetToSec(raw.startOffsetMs, false);
+          const endTimeSec = mapOffsetToSec(raw.endOffsetMs, true);
+          const speechStartTimeSec = mapOffsetToSec(raw.speechStartOffsetMs, false);
+          const speechEndTimeSec = mapOffsetToSec(raw.speechEndOffsetMs, true);
+          const embedding = decodeGatewaySpeakerEmbedding(raw.embedding);
+          if (embedding) {
+            if (!raw.tentative || !this._gatewaySpeakerEmbeddings.has(speakerId)) {
+              this._gatewaySpeakerEmbeddings.set(speakerId, embedding);
+            }
+          }
+          this.onSpeakerIdentification?.({
+            speakerId,
+            startTimeSec,
+            endTimeSec,
+            speechStartTimeSec,
+            speechEndTimeSec,
+            embedding,
+            tentative: Boolean(raw.tentative),
+            retroactive: Boolean(raw.retroactive),
+            rejudged: Boolean(raw.rejudged),
+          });
+        }
+      }
+
+      if (
+        this.isGateway &&
+        serverContent.speakerSummary &&
+        typeof serverContent.speakerSummary === "object"
+      ) {
+        const speakers = serverContent.speakerSummary.speakers;
+        if (Array.isArray(speakers)) {
+          for (const entry of speakers) {
+            const spkId = typeof entry?.speakerId === "string" ? entry.speakerId : null;
+            const emb = decodeGatewaySpeakerEmbedding(entry?.embedding);
+            if (spkId && emb) {
+              this._gatewaySpeakerEmbeddings.set(spkId, emb);
+            }
+          }
+        }
+        this.onSpeakerSummary?.(serverContent.speakerSummary);
       }
 
       // Gateway inline cleanup only dispatches after audioStreamEnd + turn settlement;
@@ -688,6 +935,7 @@ class GeminiLiveStreaming {
         this._reopenedLoudFrames = 0;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
+        this._resetTurnSentenceAnchors();
         this._resolveTurnEnd();
       }
     } catch (err) {
@@ -809,6 +1057,10 @@ class GeminiLiveStreaming {
     }
   }
 
+  _rotateGatewaySocket() {
+    return this._rotateBeforeSessionCap();
+  }
+
   _rotateBeforeSessionCap() {
     if (this.isRotating || this.isDisconnecting || !this._connectOptions) {
       return this._rotationPromise;
@@ -831,6 +1083,7 @@ class GeminiLiveStreaming {
           this.completedSegments.push(openTail);
           this.openTurnPartial = "";
         }
+        this._resetTurnSentenceAnchors();
         this.cleanup();
         if (this.isDisconnecting) return;
         this.bufferingAudio = true;
@@ -1225,6 +1478,7 @@ class GeminiLiveStreaming {
     const text = snapshot?.text ?? this.getFullTranscript();
     this.completedSegments = [];
     this.openTurnPartial = "";
+    this._resetTurnSentenceAnchors();
     this._finalizedSnapshot = null;
     this._gatewayCleanupResult = null;
     return { text };

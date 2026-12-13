@@ -1179,21 +1179,7 @@ test("mergeTranscriptSegments treats explicit null speaker fields as clear and n
 
 test("R2-H3: splitLiveSpeakers does not unlock a user-locked row on explicit null speaker clear, and main skips speakerless rows on split", async () => {
   const fs = require("node:fs");
-  const path = require("node:path");
-  const { createServer } = require("vite");
-  const vite = await createServer({
-    root: path.resolve(__dirname, "../../src"),
-    server: { middlewareMode: true },
-    appType: "custom",
-    logLevel: "silent",
-    optimizeDeps: { noDiscovery: true },
-  });
-  let mergeTranscriptSegments;
-  try {
-    ({ mergeTranscriptSegments } = await vite.ssrLoadModule("/utils/transcriptSpeakerState.ts"));
-  } finally {
-    await vite.close();
-  }
+  const { mergeTranscriptSegments } = await import("../../src/utils/transcriptSpeakerState.ts");
 
   const existing = [
     {
@@ -1256,10 +1242,10 @@ test("R2-H3: splitLiveSpeakers does not unlock a user-locked row on explicit nul
   assert.equal(merged[1].speaker, "speaker_1");
   assert.equal(merged[1].speakerStatus, "confirmed");
 
-  // Main liveSpeakersSplit loop skips speakerless cleared rows instead of stamping "confirmed".
+  // Main offline-voice clearing loop skips speakerless cleared rows instead of stamping "confirmed".
   const ipcSource = fs.readFileSync(handlersModulePath, "utf8");
   assert.match(
     ipcSource,
-    /if \(liveSpeakersSplit\)\s*\{\s*for \(const segment of enrichedSegments\)\s*\{\s*if \(segment\.source === diarizedSource && segment\.speaker != null\)/
+    /if \(hasOfflineVoices\)\s*\{\s*for \(const segment of enrichedSegments\)\s*\{\s*if \(segment\.source !== diarizedSource \|\| segment\.speaker == null\) continue;[\s\S]*?if \(liveSpeakersSplit \|\| segment\.splitGroupId\)/
   );
 });

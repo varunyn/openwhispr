@@ -6,12 +6,12 @@ function createMeetingLocalDecodeQueue(decode) {
     async settle() {
       await active;
     },
-    async run({ drain = false } = {}) {
+    async run({ drain = false, ...options } = {}) {
       if (active) {
         if (!drain) return;
         await active;
       }
-      const job = Promise.resolve().then(decode);
+      const job = Promise.resolve().then(() => decode(options));
       active = job;
       try {
         await job;

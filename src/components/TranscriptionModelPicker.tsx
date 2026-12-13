@@ -81,7 +81,7 @@ import {
 import { getRemoteProviderIcon } from "../utils/providerIcons";
 import { createExternalLinkHandler } from "../utils/externalLinks";
 import { API_ENDPOINTS, normalizeBaseUrl } from "../config/constants";
-import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
+import { isAzureOpenAIEndpoint, withHttpsScheme } from "../utils/urlUtils";
 import { GetApiKeyLink } from "./ui/GetApiKeyLink";
 import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
 import { ProviderCheckField } from "./ui/ProviderCheckField";
@@ -98,6 +98,7 @@ import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { pickWhisperGpuBackend } from "../utils/whisperGpuPack";
 import logger from "../utils/logger";
 import { isZoomScribeSingleLanguageModel } from "../helpers/zoomScribeProtocol.js";
+import { isOpenAiLiveTranscribeModel } from "../models/appTranscriptionProviders.js";
 import { isListedModel } from "../models/legacyModels";
 import type { LocalTranscriptionProvider, ParakeetCheckResult } from "../types/electron";
 
@@ -1051,7 +1052,7 @@ export default function TranscriptionModelPicker({
     const knownProviderUrls = new Set(
       getTranscriptionProviders().map((provider) => normalizeBaseUrl(provider.baseUrl))
     );
-    const normalizedBaseUrl = normalizeBaseUrl(cloudTranscriptionBaseUrl);
+    const normalizedBaseUrl = normalizeBaseUrl(withHttpsScheme(cloudTranscriptionBaseUrl || ""));
     const hasCustomUrl = Boolean(
       normalizedBaseUrl &&
       normalizedBaseUrl !== normalizeBaseUrl(API_ENDPOINTS.TRANSCRIPTION_BASE) &&
@@ -1628,7 +1629,7 @@ export default function TranscriptionModelPicker({
     const trimmed = (cloudTranscriptionBaseUrl || "").trim();
     if (!trimmed) return;
 
-    const normalized = normalizeBaseUrl(trimmed);
+    const normalized = normalizeBaseUrl(withHttpsScheme(trimmed));
 
     if (normalized && normalized !== cloudTranscriptionBaseUrl) {
       setCloudTranscriptionBaseUrl(normalized);
@@ -1818,6 +1819,13 @@ export default function TranscriptionModelPicker({
     const allowedModels = currentCloudProvider.models.filter((model) =>
       modelAllowed(displayedCloudProvider, model.id)
     );
+    // Promote GPT-Live in the picker independently of Note Recording's fallback order.
+    if (displayedCloudProvider === "openai") {
+      allowedModels.sort(
+        (a, b) =>
+          Number(isOpenAiLiveTranscribeModel(b.id)) - Number(isOpenAiLiveTranscribeModel(a.id))
+      );
+    }
     const standardZoomModel =
       allowedModels.find(
         (model) => model.id === displayedCloudModel && isZoomScribeSingleLanguageModel(model.id)
