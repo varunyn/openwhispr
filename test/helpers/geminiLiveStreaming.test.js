@@ -2124,9 +2124,13 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
     const readyEvents = [];
     const speakerEvents = [];
     const summaryEvents = [];
+    const summaryReceived = Promise.withResolvers();
     client.onGatewaySpeakerDiarizationReady = (info) => readyEvents.push(info);
     client.onSpeakerIdentification = (ev) => speakerEvents.push(ev);
-    client.onSpeakerSummary = (sum) => summaryEvents.push(sum);
+    client.onSpeakerSummary = (sum) => {
+      summaryEvents.push(sum);
+      summaryReceived.resolve();
+    };
 
     // Buffer first 24kHz chunk with capturedAt = clock + 500 before connect finishes so captureClock.firstSampleAt = clock + 500!
     client.beginConnecting({ inputSampleRate: 24000 });
@@ -2184,6 +2188,17 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
     assert.equal(lastIdent.embedding.length, 192);
     assert.equal(lastIdent.embedding[0], 1);
     assert.equal(lastIdent.retroactive, true);
+    let summaryTimeout;
+    try {
+      await Promise.race([
+        summaryReceived.promise,
+        new Promise((_, reject) => {
+          summaryTimeout = setTimeout(() => reject(new Error("Speaker summary did not arrive")), 3000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(summaryTimeout);
+    }
     assert.equal(summaryEvents.length, 1);
 
     // Rotate socket at 55m (_rotateGatewaySocket): new socket setup.speakerDiarization.seedSpeakers
@@ -2200,6 +2215,7 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
 
     await client.disconnect({ commit: false });
   } finally {
+    for (const socket of server.clients) socket.terminate();
     await new Promise((resolve) => server.close(resolve));
   }
 });
