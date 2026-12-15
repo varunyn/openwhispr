@@ -1334,8 +1334,11 @@ class ParakeetManager {
       this.serverManager?.wsServer,
       this.serverManager?.coreMlServer,
     ]) {
-      if (server && (server.modelName === modelName || server.starting?.modelName === modelName)) {
+      if (!server) continue;
+      if (server.modelName === modelName || server.starting?.modelName === modelName) {
         await server.stop();
+      } else if (server.stoppingPromise) {
+        await server.stoppingPromise.catch(() => {});
       }
     }
 
