@@ -17,7 +17,12 @@ const {
   createMeetingHallucinationGuard,
 } = require("../../src/helpers/meetingFragmentFilter");
 const { pickIdentificationForPoint } = require("../../src/helpers/speakerRangeMatch");
-const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const {
+  MAX_FRESH_CHUNK_MS,
+  bufferEntriesDurationMs,
+  localBufferEntry,
+  describeLocalChunk,
+} = require("../../src/helpers/meetingLocalChunk");
 const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
@@ -138,6 +143,8 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     removeRacingMicEntriesFor: () => [],
     cancelMeetingReconnect: null,
     meetingReconnectPromise: null,
+    gatewayLimitTimer: null,
+    clearTimeout,
     meetingTranscriptIncomplete: false,
     drainingMeetingStreams: new Map(),
     clearMeetingSystemAudioSilenceTimer() {},
@@ -163,6 +170,7 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
     )}
     ${sliceBetween("const stopMeetingReconnect = ", "const resetMeetingStreamingState = ")}
     ${sliceBetween("const disconnectMeetingStreaming = ", "const clearMeetingSystemAudioSilenceTimer = ")}
+    ${sliceBetween("const abandonsLocalBacklog = ", "const dropMeetingMicDiarizationCapture = ")}
     ${sliceBetween("const stopMeetingTranscription = ", "const meetingTranscriptionLifecycle = ")}
     this.attach = attachMeetingStreamingHandlers;
     this.stop = stopMeetingTranscription;`,
@@ -326,10 +334,13 @@ function localHarness({ language, text }) {
     meetingConnectionOptions: { language },
     fragmentFilterLanguages,
     Buffer,
-    createMeetingLocalDecodeQueue: require("../../src/helpers/meetingLocalDecodeQueue").createMeetingLocalDecodeQueue,
+    createMeetingLocalDecodeQueue: require("../../src/helpers/meetingLocalDecodeQueue")
+      .createMeetingLocalDecodeQueue,
     meetingUnifiedAsrActive: false,
     meetingLiveSpeakerStartedAt: null,
     meetingLocalAudioStartedAt: { mic: 0, system: 0 },
+    MAX_FRESH_CHUNK_MS,
+    bufferEntriesDurationMs,
     describeLocalChunk,
     meetingLocalBuffers: {
       mic: [localBufferEntry(Buffer.alloc(4800), { capturedAt: 0 })],

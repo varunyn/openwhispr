@@ -270,9 +270,10 @@ interface NoteEditorProps {
   ) => { speakerId: string; startTime?: number; endTime?: number } | null;
   sessionDiarizationEnabled?: boolean;
   sessionExpectedCount?: number;
+  sessionSharedMic?: boolean;
   userTouchedStepper?: boolean;
   liveSpeakerDetectionActive?: boolean;
-  onSetSessionDiarizationEnabled?: (enabled: boolean) => void;
+  onSetSessionSharedMic?: (sharedMic: boolean) => void;
   onSetSessionExpectedCount?: (count: number) => void;
   folderName?: string | null;
   /** The linked event's stored row; undefined while it is being looked up. */
@@ -312,9 +313,10 @@ export default function NoteEditor({
   onLiveSegmentLock,
   sessionDiarizationEnabled,
   sessionExpectedCount,
+  sessionSharedMic,
   userTouchedStepper,
   liveSpeakerDetectionActive,
-  onSetSessionDiarizationEnabled,
+  onSetSessionSharedMic,
   onSetSessionExpectedCount,
   folderName,
   linkedEvent,
@@ -1829,7 +1831,7 @@ export default function NoteEditor({
   }, [note.id, onTitleChange]);
 
   const handleTitleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
       e.preventDefault();
       editorRef.current?.commands.focus();
     }
@@ -2580,9 +2582,10 @@ export default function NoteEditor({
                   isDiarizing={isDiarizing}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
+                  sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
+                  onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
                   onAssignSegment={handleAssignSegment}
@@ -2601,9 +2604,10 @@ export default function NoteEditor({
                   isDiarizing={isDiarizing}
                   sessionDiarizationEnabled={sessionDiarizationEnabled}
                   sessionExpectedCount={sessionExpectedCount}
+                  sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
+                  onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
                   onRenameRosterEntry={handleRenameRosterEntry}

@@ -11,6 +11,7 @@ const EXPECTED_BINARY_FRAGMENTS = {
   "nemotron-diarization": ["nemo-speech"],
   "nemotron-live": ["nemotron-live"],
   "unified-meeting-asr": ["unified-meeting-asr"],
+  desktopAgent: ["macos-desktop-agent", "windows-desktop-agent", "linux-desktop-agent"],
 };
 
 // A wedged sidecar can ignore SIGTERM entirely (observed with qdrant spinning
@@ -106,4 +107,4 @@ async function reapStaleSidecars({
   );
 }
 
-module.exports = { reapStaleSidecars, waitForExit };
+module.exports = { reapStaleSidecars, waitForExit, isProcessAlive };

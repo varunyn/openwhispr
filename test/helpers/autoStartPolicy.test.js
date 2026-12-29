@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const {
   HIDDEN_LAUNCH_FLAG,
+  SANDBOX_REPAIRED_FLAG,
   getLoginItemArgs,
   getLoginItemOptions,
   resolveAutoStartState,
@@ -10,6 +11,7 @@ const {
   getUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
+  wasSecondInstanceHidden,
   getRelaunchOptions,
   getRelaunchWaiter,
 } = require("../../src/helpers/autoStartPolicy.js");
@@ -265,6 +267,46 @@ test("macOS detects a login launch from wasOpenedAtLogin, not from argv", () => 
     }),
     false
   );
+  assert.equal(
+    wasLaunchedHidden({
+      platform: "darwin",
+      argv: ["OpenWhispr", HIDDEN_LAUNCH_FLAG],
+    }),
+    false
+  );
+});
+
+test("second-instance hidden detection applies to Windows and Linux args only", () => {
+  for (const platform of ["win32", "linux"]) {
+    assert.equal(
+      wasSecondInstanceHidden({ platform, argv: ["OpenWhispr.exe", HIDDEN_LAUNCH_FLAG] }),
+      true,
+      platform
+    );
+    assert.equal(
+      wasSecondInstanceHidden({
+        platform,
+        argv: ["open-whispr", "--no-sandbox", HIDDEN_LAUNCH_FLAG],
+      }),
+      true,
+      platform
+    );
+    assert.equal(
+      wasSecondInstanceHidden({ platform, argv: [HIDDEN_LAUNCH_FLAG] }),
+      false,
+      platform
+    );
+    assert.equal(
+      wasSecondInstanceHidden({ platform, argv: ["OpenWhispr.exe"] }),
+      false,
+      platform
+    );
+    assert.equal(wasSecondInstanceHidden({ platform, argv: null }), false, platform);
+  }
+  assert.equal(
+    wasSecondInstanceHidden({ platform: "darwin", argv: ["OpenWhispr", HIDDEN_LAUNCH_FLAG] }),
+    false
+  );
 });
 
 test("a relaunch drops the hidden-launch flag and keeps every other arg", () => {
@@ -288,6 +330,18 @@ test("a relaunch drops the deep link that cold-started the app", () => {
       protocol: "openwhispr",
     }),
     { args: ["--proxy-server=http://proxy:8080"] }
+  );
+});
+
+// The flag only marks the one launch after a sandbox permission repair (#2555);
+// a later relaunch (Reset app data) must offer that repair again.
+test("a relaunch drops the sandbox repair flag", () => {
+  assert.deepEqual(
+    getRelaunchOptions({
+      argv: ["OpenWhispr.exe", SANDBOX_REPAIRED_FLAG, "--log-level=debug"],
+      protocol: "openwhispr",
+    }),
+    { args: ["--log-level=debug"] }
   );
 });
 

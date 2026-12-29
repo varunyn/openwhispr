@@ -202,6 +202,7 @@ test("a spool error preserves live audio, discards the partial file and resets a
     meetingMicDiarizationStream: null,
     meetingDiarizationSegments: [],
     meetingRetractedMicSegments: [],
+    saveOneOnOneVoiceprint() {},
   });
   const stop = vm.runInContext(
     `${section("const finishMeetingPcm =", "const attachMeetingStreamingHandlers =")}
@@ -258,6 +259,7 @@ test("a late chunk arriving while finishMeetingPcm is ending does not error or d
     meetingMicDiarizationStream: null,
     meetingDiarizationSegments: [],
     meetingRetractedMicSegments: [],
+    saveOneOnOneVoiceprint() {},
   });
   const stop = vm.runInContext(
     `${section("const finishMeetingPcm =", "const attachMeetingStreamingHandlers =")}

@@ -11,7 +11,7 @@ function createMeetingLocalDecodeQueue(decode) {
         if (!drain) return;
         await active;
       }
-      const job = Promise.resolve().then(() => decode(options));
+      const job = Promise.resolve(decode(options));
       active = job;
       try {
         await job;
