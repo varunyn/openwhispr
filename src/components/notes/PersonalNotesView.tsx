@@ -92,6 +92,7 @@ import {
   stopRecording as storeStopRecording,
   lockSpeaker,
   lockSegmentSpeaker,
+  setSessionDiarizationEnabled,
   setSessionSharedMic,
   setSessionExpectedCount,
   markRecordingNoteDeletedByUser,
@@ -1648,6 +1649,7 @@ export default function PersonalNotesView({
             sessionSharedMic={sessionSharedMic}
             userTouchedStepper={userTouchedStepper}
             liveSpeakerDetectionActive={liveSpeakerDetectionActive}
+            onSetSessionDiarizationEnabled={setSessionDiarizationEnabled}
             onSetSessionSharedMic={setSessionSharedMic}
             onSetSessionExpectedCount={setSessionExpectedCount}
             folderName={activeFolderName}

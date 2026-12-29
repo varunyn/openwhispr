@@ -1006,6 +1006,7 @@ interface MeetingTranscriptChatProps {
   sessionSharedMic?: boolean;
   userTouchedStepper?: boolean;
   liveSpeakerDetectionActive?: boolean;
+  onSetSessionDiarizationEnabled?: (enabled: boolean) => void;
   onSetSessionSharedMic?: (sharedMic: boolean) => void;
   onSetSessionExpectedCount?: (count: number) => void;
   onMapSpeaker?: (
@@ -1077,6 +1078,7 @@ export function MeetingTranscriptChat({
   sessionSharedMic = false,
   userTouchedStepper = false,
   liveSpeakerDetectionActive = false,
+  onSetSessionDiarizationEnabled,
   onSetSessionSharedMic,
   onSetSessionExpectedCount,
   onMapSpeaker,

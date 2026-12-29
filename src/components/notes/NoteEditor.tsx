@@ -273,6 +273,7 @@ interface NoteEditorProps {
   sessionSharedMic?: boolean;
   userTouchedStepper?: boolean;
   liveSpeakerDetectionActive?: boolean;
+  onSetSessionDiarizationEnabled?: (enabled: boolean) => void;
   onSetSessionSharedMic?: (sharedMic: boolean) => void;
   onSetSessionExpectedCount?: (count: number) => void;
   folderName?: string | null;
@@ -316,6 +317,7 @@ export default function NoteEditor({
   sessionSharedMic,
   userTouchedStepper,
   liveSpeakerDetectionActive,
+  onSetSessionDiarizationEnabled,
   onSetSessionSharedMic,
   onSetSessionExpectedCount,
   folderName,
@@ -2585,6 +2587,7 @@ export default function NoteEditor({
                   sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
+                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
                   onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}
@@ -2607,6 +2610,7 @@ export default function NoteEditor({
                   sessionSharedMic={sessionSharedMic}
                   userTouchedStepper={userTouchedStepper}
                   liveSpeakerDetectionActive={liveSpeakerDetectionActive}
+                  onSetSessionDiarizationEnabled={onSetSessionDiarizationEnabled}
                   onSetSessionSharedMic={onSetSessionSharedMic}
                   onSetSessionExpectedCount={onSetSessionExpectedCount}
                   onMapSpeaker={handleMapSpeaker}

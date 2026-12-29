@@ -139,5 +139,6 @@ test("returning to Auto clears the saved manual count and sends an automatic con
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(store.useMeetingRecordingStore.getState().userTouchedStepper, false);
   assert.equal(configs[1].countIsExplicit, false);
+  assert.equal(configs[1].resetCount, true);
   assert.deepEqual(updates.at(-1), { id: 42, patch: { expected_speaker_count: null } });
 });

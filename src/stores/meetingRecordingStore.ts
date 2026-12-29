@@ -1036,6 +1036,7 @@ type SpeakerConfigPayload = {
   enabled: boolean;
   expectedCount: number;
   countIsExplicit: boolean;
+  resetCount?: boolean;
   sharedMic: boolean;
 };
 
@@ -1076,6 +1077,23 @@ function pushConfig(payload: SpeakerConfigPayload) {
   }, 150);
 }
 
+export function setSessionDiarizationEnabled(enabled: boolean): void {
+  useMeetingRecordingStore.setState({ sessionDiarizationEnabled: enabled });
+  const state = useMeetingRecordingStore.getState();
+  void sendSpeakerConfigNow({
+    enabled,
+    expectedCount: state.sessionExpectedCount,
+    countIsExplicit: state.userTouchedStepper,
+    sharedMic: state.sessionSharedMic,
+    ...(pendingPushConfig?.resetCount && { resetCount: true }),
+  });
+  if (state.recordingNoteId != null) {
+    window.electronAPI?.updateNote?.(state.recordingNoteId, {
+      diarization_enabled: enabled ? 1 : 0,
+    });
+  }
+}
+
 export function setSessionSharedMic(sharedMic: boolean): void {
   useMeetingRecordingStore.setState({ sessionSharedMic: sharedMic });
   const state = useMeetingRecordingStore.getState();
@@ -1086,6 +1104,7 @@ export function setSessionSharedMic(sharedMic: boolean): void {
     expectedCount: state.sessionExpectedCount,
     countIsExplicit: state.userTouchedStepper,
     sharedMic,
+    ...(pendingPushConfig?.resetCount && { resetCount: true }),
   });
 }
 
@@ -1103,6 +1122,7 @@ export function setSessionExpectedCount(count: number): void {
     enabled: state.sessionDiarizationEnabled,
     expectedCount: clamped,
     countIsExplicit: explicit,
+    ...(!explicit && { resetCount: true }),
     sharedMic: state.sessionSharedMic,
   });
   const noteId = useMeetingRecordingStore.getState().recordingNoteId;

@@ -2075,7 +2075,10 @@ class IPCHandlers {
         note = null;
       }
     }
-    const enabled = this.speakerDiarizationEnabled !== false;
+    const enabled =
+      (note?.diarization_enabled == null
+        ? this.speakerDiarizationEnabled
+        : note.diarization_enabled !== 0) !== false;
     const noteCount = this._noteExpectedSpeakerCountOrNull(note);
     return {
       enabled,
@@ -2104,7 +2107,15 @@ class IPCHandlers {
     const enabled = payload?.enabled !== false;
     const hadSharedMic = Boolean(this.activeMeetingSpeakerConfig?.sharedMic);
     const sharedMic = typeof payload?.sharedMic === "boolean" ? payload.sharedMic : hadSharedMic;
-    if (payload?.countIsExplicit === true) {
+    if (payload?.resetCount === true && this.activeMeetingSpeakerConfig) {
+      this.activeMeetingSpeakerConfig = {
+        enabled,
+        expectedCount: autoDisplayCount(this._getConfirmedLiveSpeakerCount()),
+        auto: true,
+        ...(sharedMic && { sharedMic: true }),
+      };
+      this._meetingSpeakerConfigSessionId = payload.sessionId;
+    } else if (payload?.countIsExplicit === true) {
       const expectedCount = Math.max(
         1,
         Math.min(MAX_SPEAKER_COUNT, Number(payload.expectedCount) || DEFAULT_EXPECTED_SPEAKER_COUNT)
@@ -16388,7 +16399,7 @@ class IPCHandlers {
               meetingSelfHostedConfig?.abort.signal.aborted)
           );
         if (shouldStopLocalDrain()) return;
-          if (periodic && typeof takeReadyLocalChunk === "function") {
+        if (periodic && typeof takeReadyLocalChunk === "function") {
           const pollMs =
             typeof LOCAL_MEETING_CHUNK_POLL_MS === "number"
               ? LOCAL_MEETING_CHUNK_POLL_MS

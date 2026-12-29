@@ -5202,6 +5202,7 @@ declare global {
         enabled: boolean;
         expectedCount: number;
         countIsExplicit?: boolean;
+        resetCount?: boolean;
         sharedMic?: boolean;
         sessionId?: string | null;
       }) => Promise<{ success: boolean; error?: string }>;
