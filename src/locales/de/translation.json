@@ -5664,6 +5664,9 @@
       },
       "pill": {
         "identifying": "Sprecher werden identifiziert",
+        "notLabeled": "Sprecher nicht beschriftet",
+        "labelToggle": "Sprecher beschriften",
+        "toggleAria": "Sprechererkennung für diese Aufnahme umschalten",
         "finalizing": "Sprecher werden finalisiert…",
         "justYou": "Nur du",
         "auto": "Auto",

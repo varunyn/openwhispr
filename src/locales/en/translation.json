@@ -5664,6 +5664,9 @@
       },
       "pill": {
         "identifying": "Identifying speakers",
+        "notLabeled": "Speakers not labeled",
+        "labelToggle": "Label speakers",
+        "toggleAria": "Toggle speaker identification for this recording",
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "auto": "Auto",

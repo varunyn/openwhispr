@@ -4997,6 +4997,9 @@
       },
       "pill": {
         "identifying": "話者を識別中",
+        "notLabeled": "話者ラベルなし",
+        "labelToggle": "話者をラベル付け",
+        "toggleAria": "この録音の話者識別を切り替える",
         "finalizing": "話者を確定中…",
         "justYou": "あなたのみ",
         "auto": "自動",

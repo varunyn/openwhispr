@@ -128,7 +128,13 @@ test("returning to Auto clears the saved manual count and sends an automatic con
   store.setSessionExpectedCount(4);
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(store.useMeetingRecordingStore.getState().userTouchedStepper, true);
-  assert.deepEqual(configs[0], { enabled: true, expectedCount: 4, countIsExplicit: true });
+  assert.deepEqual(configs[0], {
+    enabled: true,
+    expectedCount: 4,
+    countIsExplicit: true,
+    sessionId: null,
+    sharedMic: false,
+  });
   store.setSessionExpectedCount(0);
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(store.useMeetingRecordingStore.getState().userTouchedStepper, false);

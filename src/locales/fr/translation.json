@@ -5672,6 +5672,9 @@
       },
       "pill": {
         "identifying": "Identification des intervenants",
+        "notLabeled": "Intervenants non étiquetés",
+        "labelToggle": "Étiqueter les intervenants",
+        "toggleAria": "Activer l'identification des intervenants pour cet enregistrement",
         "finalizing": "Finalisation des intervenants…",
         "justYou": "Juste vous",
         "auto": "Auto",

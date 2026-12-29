@@ -5083,6 +5083,9 @@
       "cancel": "Cancelar",
       "pill": {
         "identifying": "Identificando participantes",
+        "notLabeled": "Participantes sem rótulo",
+        "labelToggle": "Rotular participantes",
+        "toggleAria": "Alternar identificação de participantes para esta gravação",
         "finalizing": "Finalizando participantes…",
         "justYou": "Só você",
         "auto": "Auto",

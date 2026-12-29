@@ -5075,6 +5075,9 @@
       "cancel": "取消",
       "pill": {
         "identifying": "正在识别发言者",
+        "notLabeled": "发言者未标记",
+        "labelToggle": "标记发言者",
+        "toggleAria": "切换本次录音的发言者识别",
         "finalizing": "正在完成发言者识别…",
         "justYou": "只有你",
         "auto": "自动",
