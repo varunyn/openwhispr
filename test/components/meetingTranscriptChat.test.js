@@ -302,10 +302,10 @@ test("the assumed-count hint says more are detected only while the session hears
   assert.ok(!touched.includes("assuming 2"));
 });
 
-test("live speaker bar shows the Shared mic toggle instead of Label speakers and stays hidden when speaker detection is disabled", async () => {
+test("live speaker bar offers Shared mic while speaker detection is enabled", async () => {
   const active = await renderChat({ isRecording: true, sessionSharedMic: false });
   assert.ok(active.includes("Shared mic"));
-  assert.ok(!active.includes("Label speakers"));
+  assert.ok(active.includes("Label speakers"));
   assert.match(active, /role="switch"[^>]*aria-checked="false"/);
 
   const enabled = await renderChat({ isRecording: true, sessionSharedMic: true });
@@ -318,6 +318,7 @@ test("live speaker bar shows the Shared mic toggle instead of Label speakers and
   const disabled = await renderChat({ isRecording: true, sessionDiarizationEnabled: false });
   assert.ok(!disabled.includes("Shared mic"));
   assert.ok(!disabled.includes("Identifying speakers"));
+  assert.ok(disabled.includes("Label speakers"));
 
   const disabledMuted = await renderChat({
     isRecording: true,

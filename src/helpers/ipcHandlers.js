@@ -16388,8 +16388,7 @@ class IPCHandlers {
               meetingSelfHostedConfig?.abort.signal.aborted)
           );
         if (shouldStopLocalDrain()) return;
-        if (periodic) reportLocalBacklog();
-        if (periodic && typeof takeReadyLocalChunk === "function") {
+          if (periodic && typeof takeReadyLocalChunk === "function") {
           const pollMs =
             typeof LOCAL_MEETING_CHUNK_POLL_MS === "number"
               ? LOCAL_MEETING_CHUNK_POLL_MS
@@ -16454,8 +16453,10 @@ class IPCHandlers {
         }
       }
     );
-    const transcribeAllLocalBuffers = ({ periodic = false, drain = false } = {}) =>
-      meetingLocalDecodeQueue.run({ periodic, drain });
+    const transcribeAllLocalBuffers = ({ periodic = false, drain = false } = {}) => {
+      if (periodic) reportLocalBacklog();
+      return meetingLocalDecodeQueue.run({ periodic, drain });
+    };
 
     const settleLocalMeetingTranscription = async () => {
       if (meetingLocalTimer) {
